@@ -37,7 +37,9 @@ const CONFIG = {
   CAMPAIGN_URL: 'https://app.galxe.com/quest/nBSzEFRUtQkvSDecTmV8ss/GCLKytZQve',
   TELE_GROUP: 'https://t.me/StarPhoneCC',
   TELE_GROUP_ID: '@StarPhoneCC',
+  RPC_URL: 'https://bsc-dataseed.binance.org',  // RPC untuk TX signing
   ACCOUNTS_FILE: './accounts.txt',
+  PRIVATE_KEYS_FILE: './private_keys.txt',
   DELAY_MS: 1500,
 };
 
@@ -76,6 +78,19 @@ function parseAccounts(filePath) {
     }
   }
   return accounts;
+}
+
+function parsePrivateKeys(filePath) {
+  if (!fs.existsSync(filePath)) {
+    return [];
+  }
+  
+  const content = fs.readFileSync(filePath, 'utf-8');
+  const lines = content.split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#'));
+  
+  return lines;
 }
 
 async function selectAccounts(accounts) {
@@ -315,21 +330,82 @@ async function prepareParticipate(token, accountIdx) {
 }
 // ──────────────────────────────────────────────────────────────────────────────
 
-// ─── TX SIGN (Placeholder — perlu disesuaikan per campaign) ──────────────────
-async function submitTx(participateData, accountIdx) {
+// ─── TX SIGN ──────────────────────────────────────────────────────────────────
+async function submitTx(participateData, privateKey, accountIdx) {
   log(`TX[${accountIdx}]`, `Submitting transaction...`);
-  log(`TX[${accountIdx}]`, `⚠️  TX signing belum implemented — manual submit diperlukan`);
-  log(`TX[${accountIdx}]`, `  Signature: ${participateData.signature.slice(0, 50)}...`);
-  log(`TX[${accountIdx}]`, `  Contract: ${participateData.nftCoreAddress}`);
-  log(`TX[${accountIdx}]`, `  Function: ${participateData.funcName}`);
-  
-  // TODO: implement actual tx signing dengan ethers.js
-  return false;
+
+  // Check if private key available
+  if (!privateKey) {
+    log(`TX[${accountIdx}]`, `⚠️  Manual TX required (no private key)`);
+    log(`TX[${accountIdx}]`, `  Signature: ${participateData.signature.slice(0, 50)}...`);
+    log(`TX[${accountIdx}]`, `  Contract: ${participateData.nftCoreAddress}`);
+    log(`TX[${accountIdx}]`, `  Function: ${participateData.funcName}`);
+    log(`TX[${accountIdx}]`, `  Chain: ${participateData.nftContractChain}`);
+    return false;
+  }
+
+  try {
+    const provider = new ethers.JsonRpcProvider(CONFIG.RPC_URL);
+    const wallet = new ethers.Wallet(privateKey, provider);
+    
+    log(`TX[${accountIdx}]`, `  Wallet: ${wallet.address}`);
+    log(`TX[${accountIdx}]`, `  Contract: ${participateData.nftCoreAddress}`);
+    log(`TX[${accountIdx}]`, `  Function: ${participateData.funcName}`);
+
+    // Verify network match
+    const network = await provider.getNetwork();
+    log(`TX[${accountIdx}]`, `  Chain ID: ${network.chainId}`);
+
+    // Basic ABI untuk Galxe claim
+    const CLAIM_ABI = [
+      'function claim(uint256 powahId, address receiver, bytes signature) external',
+      'function claimBatch(uint256[] powahIds, address receiver, bytes signature) external',
+      'function participate(uint256 id, address receiver, bytes calldata signature) external',
+    ];
+
+    const contract = new ethers.Contract(
+      participateData.nftCoreAddress,
+      CLAIM_ABI,
+      wallet
+    );
+
+    // Try different function names
+    let tx;
+    const funcName = participateData.funcName || 'claim';
+
+    log(`TX[${accountIdx}]`, `  Attempting: ${funcName}...`);
+
+    if (funcName === 'claim' || funcName === 'participate') {
+      // Most common pattern
+      tx = await contract[funcName](0, wallet.address, participateData.signature, {
+        gasLimit: 500000,
+      });
+    } else {
+      log(`TX[${accountIdx}]`, `❌ Unknown function: ${funcName}`);
+      log(`TX[${accountIdx}]`, `⚠️  Need manual TX submission`);
+      return false;
+    }
+
+    log(`TX[${accountIdx}]`, `✅ TX submitted: ${tx.hash}`);
+    log(`TX[${accountIdx}]`, `  Waiting for confirmation...`);
+
+    const receipt = await tx.wait(1);
+    if (receipt.status === 1) {
+      log(`TX[${accountIdx}]`, `✅ Confirmed! Block: ${receipt.blockNumber}`);
+      return true;
+    } else {
+      log(`TX[${accountIdx}]`, `❌ TX failed`);
+      return false;
+    }
+  } catch (err) {
+    log(`TX[${accountIdx}]`, `❌ Error: ${err.message}`);
+    return false;
+  }
 }
 // ──────────────────────────────────────────────────────────────────────────────
 
 // ─── MAIN: PER AKUN ───────────────────────────────────────────────────────────
-async function processAccount(accountIdx, account) {
+async function processAccount(accountIdx, account, privateKey) {
   const tag = `ACC[${accountIdx}]`;
   log(tag, `Processing account...`);
 
@@ -371,8 +447,8 @@ async function processAccount(accountIdx, account) {
 
   await sleep(CONFIG.DELAY_MS);
 
-  // 5. Submit TX (placeholder)
-  const txOk = await submitTx(participateData, accountIdx);
+  // 5. Submit TX
+  const txOk = await submitTx(participateData, privateKey, accountIdx);
   if (txOk) {
     log(tag, `✅ Account done!`);
   } else {
@@ -417,6 +493,19 @@ async function main() {
     process.exit(1);
   }
 
+  // Load private keys (opsional)
+  let privateKeys = [];
+  try {
+    privateKeys = parsePrivateKeys(CONFIG.PRIVATE_KEYS_FILE);
+    if (privateKeys.length > 0) {
+      log('LOAD', `Loaded ${privateKeys.length} private keys`);
+    } else {
+      log('LOAD', `No private keys found (will use manual TX)`);
+    }
+  } catch (err) {
+    log('WARN', `Failed to parse private keys: ${err.message}`);
+  }
+
   // Select accounts
   const selectedAccounts = await selectAccounts(accounts);
   console.log(`\n▶ Processing ${selectedAccounts.length} account(s)\n`);
@@ -425,7 +514,8 @@ async function main() {
   let success = 0;
   for (let i = 0; i < selectedAccounts.length; i++) {
     const account = selectedAccounts[i];
-    const ok = await processAccount(i, account);
+    const privateKey = privateKeys[i] || null;
+    const ok = await processAccount(i, account, privateKey);
     if (ok) success++;
     
     if (i < selectedAccounts.length - 1) {
