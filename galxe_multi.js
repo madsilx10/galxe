@@ -29,7 +29,6 @@ import fetch from 'node-fetch';
 import { ethers } from 'ethers';
 import fs from 'fs';
 import readline from 'readline';
-import { spawn } from 'child_process';
 
 const CONFIG = {
   GQL_ENDPOINT: 'https://graphigo.prd.galaxy.eco/query',
@@ -94,24 +93,40 @@ function parsePrivateKeys(filePath) {
 }
 
 async function selectAccounts(accounts) {
-  console.log(`\n=== PILIH AKUN ===`);
-  console.log(`Total akun: ${accounts.length}`);
-  console.log(`\n1. Akun pertama (index 0)`);
-  console.log(`2. Semua akun`);
-  console.log(`3. Range (misal: 0-5)`);
+  console.log(`\n╔════════════════════════════════════════════════════════════╗`);
+  console.log(`║            PILIH AKUN YANG MAU DIPROSES                   ║`);
+  console.log(`╚════════════════════════════════════════════════════════════╝`);
+  console.log(`Total akun di file: ${accounts.length}\n`);
+  console.log(`1. 1 akun (pilih mana)`);
+  console.log(`2. Semua akun (${accounts.length})`);
+  console.log(`3. Range (misal: 1-5 atau 2-4)`);
   
   const choice = await askQuestion('\nPilih opsi (1/2/3): ');
 
   if (choice === '1') {
-    return [accounts[0]];
+    const akun = await askQuestion(`Masukkan nomor akun (1-${accounts.length}): `);
+    const idx = parseInt(akun);
+    if (isNaN(idx) || idx < 1 || idx > accounts.length) {
+      console.log(`❌ Nomor tidak valid. Gunakan 1-${accounts.length}`);
+      return [accounts[0]];
+    }
+    console.log(`✓ Pilihan: Akun ${idx}\n`);
+    return [accounts[idx - 1]];
   } else if (choice === '2') {
+    console.log(`✓ Pilihan: Semua ${accounts.length} akun\n`);
     return accounts;
   } else if (choice === '3') {
-    const range = await askQuestion('Masukkan range (misal: 0-5 atau 2-4): ');
+    const range = await askQuestion('Masukkan range (misal: 1-5 atau 2-4): ');
     const [start, end] = range.split('-').map(Number);
-    return accounts.slice(start, end + 1);
+    if (isNaN(start) || isNaN(end) || start < 1 || end > accounts.length) {
+      console.log(`❌ Range tidak valid. Gunakan 1-${accounts.length}`);
+      return [accounts[0]];
+    }
+    console.log(`✓ Pilihan: Akun ${start}-${end}\n`);
+    return accounts.slice(start - 1, end);
   }
   
+  console.log(`❌ Opsi tidak dikenal, pakai akun 1`);
   return [accounts[0]];
 }
 // ──────────────────────────────────────────────────────────────────────────────
@@ -134,64 +149,24 @@ async function gql(query, variables = {}, token = null) {
 // ──────────────────────────────────────────────────────────────────────────────
 
 // ─── TELEGRAM ─────────────────────────────────────────────────────────────────
-async function joinTelegramGroup(accountIdx, teleToken) {
-  log(`TELE[${accountIdx}]`, `Checking group membership...`);
+/**
+ * Join Telegram group via API (no Pyrogram needed)
+ * 
+ * NOTE: Untuk join group perlu:
+ * - Telegram session/authorization (manual login di Telegram dulu)
+ * - Atau skip Telegram dan manual join di app
+ * 
+ * Opsi: Comment out function ini kalau Telegram skip
+ */
+async function joinTelegramGroup(accountIdx) {
+  log(`TELE[${accountIdx}]`, `⚠️  Telegram join requires manual setup`);
+  log(`TELE[${accountIdx}]`, `  Instructions:`);
+  log(`TELE[${accountIdx}]`, `  1. Open Telegram app`);
+  log(`TELE[${accountIdx}]`, `  2. Join: ${CONFIG.TELE_GROUP}`);
+  log(`TELE[${accountIdx}]`, `  3. Or use Pyrogram (see README)`);
+  log(`TELE[${accountIdx}]`, `  Skipping Telegram for now...`);
   
-  try {
-    const result = await new Promise((resolve, reject) => {
-      const python = spawn('python3', [
-        '-c',
-        `
-import asyncio
-from pyrogram import Client
-
-async def join_group():
-    async with Client('session_${accountIdx}', api_id=0, api_hash='', bot_token='${teleToken}') as app:
-        try:
-            await app.join_chat('${CONFIG.TELE_GROUP_ID}')
-            print('JOINED')
-        except Exception as e:
-            if 'already' in str(e).lower():
-                print('ALREADY_MEMBER')
-            else:
-                print(f'ERROR: {str(e)}')
-
-asyncio.run(join_group())
-`
-      ]);
-
-      let output = '';
-      python.stdout.on('data', (data) => {
-        output += data.toString();
-      });
-
-      python.on('close', (code) => {
-        const result = output.trim();
-        if (result === 'JOINED') {
-          resolve('JOINED');
-        } else if (result === 'ALREADY_MEMBER') {
-          resolve('ALREADY_MEMBER');
-        } else {
-          reject(new Error(result));
-        }
-      });
-
-      setTimeout(() => {
-        python.kill();
-        reject(new Error('Timeout'));
-      }, 10000);
-    });
-
-    if (result === 'JOINED') {
-      log(`TELE[${accountIdx}]`, `✅ Joined group`);
-    } else if (result === 'ALREADY_MEMBER') {
-      log(`TELE[${accountIdx}]`, `✅ Already member`);
-    }
-    return true;
-  } catch (err) {
-    log(`TELE[${accountIdx}]`, `⚠️  ${err.message} — skipping`);
-    return false;
-  }
+  return true; // Skip tapi jangan error
 }
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -405,8 +380,8 @@ async function submitTx(participateData, privateKey, accountIdx) {
 // ──────────────────────────────────────────────────────────────────────────────
 
 // ─── MAIN: PER AKUN ───────────────────────────────────────────────────────────
-async function processAccount(accountIdx, account, privateKey) {
-  const tag = `ACC[${accountIdx}]`;
+async function processAccount(accountNum, account, privateKey) {
+  const tag = `ACC[${accountNum}]`;
   log(tag, `Processing account...`);
 
   const token = account.auth_token;
@@ -431,7 +406,7 @@ async function processAccount(accountIdx, account, privateKey) {
 
   // 3. Verify tasks
   try {
-    await verifyAllTasks(campaign, token, accountIdx);
+    await verifyAllTasks(campaign, token, accountNum);
   } catch (err) {
     log(tag, `⚠️  Verify error: ${err.message}`);
   }
@@ -439,7 +414,7 @@ async function processAccount(accountIdx, account, privateKey) {
   await sleep(CONFIG.DELAY_MS);
 
   // 4. Prepare participate
-  const participateData = await prepareParticipate(token, accountIdx);
+  const participateData = await prepareParticipate(token, accountNum);
   if (!participateData) {
     log(tag, `❌ Failed to prepare participation`);
     return false;
@@ -448,7 +423,7 @@ async function processAccount(accountIdx, account, privateKey) {
   await sleep(CONFIG.DELAY_MS);
 
   // 5. Submit TX
-  const txOk = await submitTx(participateData, privateKey, accountIdx);
+  const txOk = await submitTx(participateData, privateKey, accountNum);
   if (txOk) {
     log(tag, `✅ Account done!`);
   } else {
@@ -514,8 +489,12 @@ async function main() {
   let success = 0;
   for (let i = 0; i < selectedAccounts.length; i++) {
     const account = selectedAccounts[i];
-    const privateKey = privateKeys[i] || null;
-    const ok = await processAccount(i, account, privateKey);
+    // Find original index di accounts array
+    const originalIdx = accounts.indexOf(account);
+    const privateKey = privateKeys[originalIdx] || null;
+    const accountNum = i + 1; // Display 1-based
+    
+    const ok = await processAccount(accountNum, account, privateKey);
     if (ok) success++;
     
     if (i < selectedAccounts.length - 1) {
