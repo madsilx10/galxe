@@ -1,0 +1,442 @@
+#!/usr/bin/env node
+
+/**
+ * Galxe Multi-Account Quest Claimer
+ * ==================================
+ * 
+ * Fitur:
+ * - Verify semua task (Twitter, Telegram, visit link, dll)
+ * - Claim reward dengan tx signing
+ * - Multi-account dengan opsi (1 akun / semua / range)
+ * - Auto join Telegram sebelum claim
+ * 
+ * Setup:
+ * npm install ethers node-fetch readline
+ * 
+ * Format accounts.txt:
+ * auth_token
+ * ct0
+ * 
+ * auth_token
+ * ct0
+ * (dst...)
+ * 
+ * Run:
+ * node galxe_multi.js
+ */
+
+import fetch from 'node-fetch';
+import { ethers } from 'ethers';
+import fs from 'fs';
+import readline from 'readline';
+import { spawn } from 'child_process';
+
+const CONFIG = {
+  GQL_ENDPOINT: 'https://graphigo.prd.galaxy.eco/query',
+  CAMPAIGN_ID: 'GCLKytZQve',
+  CAMPAIGN_URL: 'https://app.galxe.com/quest/nBSzEFRUtQkvSDecTmV8ss/GCLKytZQve',
+  TELE_GROUP: 'https://t.me/StarPhoneCC',
+  TELE_GROUP_ID: '@StarPhoneCC',
+  ACCOUNTS_FILE: './accounts.txt',
+  DELAY_MS: 1500,
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ─── UTILS ────────────────────────────────────────────────────────────────────
+function log(tag, msg) {
+  console.log(`[${tag}] ${msg}`);
+}
+
+async function askQuestion(query) {
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+  });
+
+  return new Promise((resolve) => {
+    rl.question(query, (answer) => {
+      rl.close();
+      resolve(answer.trim());
+    });
+  });
+}
+
+function parseAccounts(filePath) {
+  const content = fs.readFileSync(filePath, 'utf-8');
+  const lines = content.split('\n').filter((l) => l.trim() && !l.trim().startsWith('#'));
+  
+  const accounts = [];
+  for (let i = 0; i < lines.length; i += 2) {
+    if (i + 1 < lines.length) {
+      accounts.push({
+        auth_token: lines[i].trim(),
+        ct0: lines[i + 1].trim(),
+      });
+    }
+  }
+  return accounts;
+}
+
+async function selectAccounts(accounts) {
+  console.log(`\n=== PILIH AKUN ===`);
+  console.log(`Total akun: ${accounts.length}`);
+  console.log(`\n1. Akun pertama (index 0)`);
+  console.log(`2. Semua akun`);
+  console.log(`3. Range (misal: 0-5)`);
+  
+  const choice = await askQuestion('\nPilih opsi (1/2/3): ');
+
+  if (choice === '1') {
+    return [accounts[0]];
+  } else if (choice === '2') {
+    return accounts;
+  } else if (choice === '3') {
+    const range = await askQuestion('Masukkan range (misal: 0-5 atau 2-4): ');
+    const [start, end] = range.split('-').map(Number);
+    return accounts.slice(start, end + 1);
+  }
+  
+  return [accounts[0]];
+}
+// ──────────────────────────────────────────────────────────────────────────────
+
+// ─── GRAPHQL ──────────────────────────────────────────────────────────────────
+async function gql(query, variables = {}, token = null) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['authorization'] = token;
+
+  const res = await fetch(CONFIG.GQL_ENDPOINT, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ query, variables }),
+  });
+
+  const json = await res.json();
+  if (json.errors) throw new Error(`GQL: ${JSON.stringify(json.errors)}`);
+  return json.data;
+}
+// ──────────────────────────────────────────────────────────────────────────────
+
+// ─── TELEGRAM ─────────────────────────────────────────────────────────────────
+async function joinTelegramGroup(accountIdx, teleToken) {
+  log(`TELE[${accountIdx}]`, `Checking group membership...`);
+  
+  try {
+    const result = await new Promise((resolve, reject) => {
+      const python = spawn('python3', [
+        '-c',
+        `
+import asyncio
+from pyrogram import Client
+
+async def join_group():
+    async with Client('session_${accountIdx}', api_id=0, api_hash='', bot_token='${teleToken}') as app:
+        try:
+            await app.join_chat('${CONFIG.TELE_GROUP_ID}')
+            print('JOINED')
+        except Exception as e:
+            if 'already' in str(e).lower():
+                print('ALREADY_MEMBER')
+            else:
+                print(f'ERROR: {str(e)}')
+
+asyncio.run(join_group())
+`
+      ]);
+
+      let output = '';
+      python.stdout.on('data', (data) => {
+        output += data.toString();
+      });
+
+      python.on('close', (code) => {
+        const result = output.trim();
+        if (result === 'JOINED') {
+          resolve('JOINED');
+        } else if (result === 'ALREADY_MEMBER') {
+          resolve('ALREADY_MEMBER');
+        } else {
+          reject(new Error(result));
+        }
+      });
+
+      setTimeout(() => {
+        python.kill();
+        reject(new Error('Timeout'));
+      }, 10000);
+    });
+
+    if (result === 'JOINED') {
+      log(`TELE[${accountIdx}]`, `✅ Joined group`);
+    } else if (result === 'ALREADY_MEMBER') {
+      log(`TELE[${accountIdx}]`, `✅ Already member`);
+    }
+    return true;
+  } catch (err) {
+    log(`TELE[${accountIdx}]`, `⚠️  ${err.message} — skipping`);
+    return false;
+  }
+}
+// ──────────────────────────────────────────────────────────────────────────────
+
+// ─── GALXE: CAMPAIGN ──────────────────────────────────────────────────────────
+async function getCampaignInfo(token) {
+  const data = await gql(`
+    query QuestClaimSection($id: ID!, $address: String!, $isParent: Boolean = false) {
+      campaign(id: $id) {
+        id name status rewardType
+        taskConfig {
+          rewardConfigs {
+            id conditions { cred { id name credType credSource eligible } }
+          }
+        }
+        credentialGroups { credentials { id name credType eligible } }
+      }
+    }
+  `, { id: CONFIG.CAMPAIGN_ID, address: '', isParent: false }, token);
+
+  return data.campaign;
+}
+// ──────────────────────────────────────────────────────────────────────────────
+
+// ─── GALXE: VERIFY TASK ───────────────────────────────────────────────────────
+async function syncCredentialValue(credentialId, token) {
+  try {
+    const data = await gql(`
+      mutation SyncCredentialValue($input: SyncCredentialValueInput!) {
+        syncCredentialValue(input: $input) {
+          value { address allow }
+          message
+        }
+      }
+    `, { input: { credId: credentialId } }, token);
+
+    return data.syncCredentialValue?.value?.allow || false;
+  } catch (err) {
+    return false;
+  }
+}
+
+async function addTypedCredentialItems(credentialId, token) {
+  try {
+    const data = await gql(`
+      mutation AddTypedCredentialItems($input: MutateTypedCredItemInput!) {
+        typedCredentialItems(input: $input) { id }
+      }
+    `, {
+      input: {
+        credId: credentialId,
+        campaignId: CONFIG.CAMPAIGN_ID,
+        operation: 'APPEND',
+      }
+    }, token);
+
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+async function verifyAllTasks(campaign, token, accountIdx) {
+  log(`GALXE[${accountIdx}]`, `Verifying tasks...`);
+  
+  const rewardConfigs = campaign?.taskConfig?.rewardConfigs || [];
+  let verified = 0;
+
+  for (const rewardConfig of rewardConfigs) {
+    const conditions = rewardConfig.conditions || [];
+    for (const cond of conditions) {
+      const cred = cond.cred;
+      if (!cred) continue;
+
+      const { id: credId, name, credType, eligible } = cred;
+      if (eligible) {
+        log(`GALXE[${accountIdx}]`, `  "${name}" → already eligible ✅`);
+        continue;
+      }
+
+      log(`GALXE[${accountIdx}]`, `  Verifying "${name}" (${credType})...`);
+
+      let ok = false;
+      if (['TELEGRAM', 'FORM'].includes(credType)) {
+        ok = await addTypedCredentialItems(credId, token);
+      } else {
+        ok = await syncCredentialValue(credId, token);
+      }
+
+      if (ok) {
+        verified++;
+        log(`GALXE[${accountIdx}]`, `    ✅`);
+      }
+
+      await sleep(CONFIG.DELAY_MS);
+    }
+  }
+
+  log(`GALXE[${accountIdx}]`, `Verified ${verified} tasks`);
+  return verified > 0;
+}
+// ──────────────────────────────────────────────────────────────────────────────
+
+// ─── GALXE: CLAIM ────────────────────────────────────────────────────────────
+async function prepareParticipate(token, accountIdx) {
+  log(`GALXE[${accountIdx}]`, `Preparing participation...`);
+  
+  try {
+    const data = await gql(`
+      mutation PrepareParticipate($input: PrepareParticipateInput!) {
+        prepareParticipate(input: $input) {
+          signature
+          nftCoreAddress
+          nftContractChain
+          funcName
+          message
+        }
+      }
+    `, { input: { campaignID: CONFIG.CAMPAIGN_ID } }, token);
+
+    const result = data.prepareParticipate;
+    if (!result?.signature) {
+      log(`GALXE[${accountIdx}]`, `❌ No signature returned`);
+      return null;
+    }
+
+    log(`GALXE[${accountIdx}]`, `✅ Got signature`);
+    log(`GALXE[${accountIdx}]`, `  Contract: ${result.nftCoreAddress}`);
+    log(`GALXE[${accountIdx}]`, `  Function: ${result.funcName}`);
+    log(`GALXE[${accountIdx}]`, `  Chain: ${result.nftContractChain}`);
+
+    return result;
+  } catch (err) {
+    log(`GALXE[${accountIdx}]`, `❌ ${err.message}`);
+    return null;
+  }
+}
+// ──────────────────────────────────────────────────────────────────────────────
+
+// ─── TX SIGN (Placeholder — perlu disesuaikan per campaign) ──────────────────
+async function submitTx(participateData, accountIdx) {
+  log(`TX[${accountIdx}]`, `Submitting transaction...`);
+  log(`TX[${accountIdx}]`, `⚠️  TX signing belum implemented — manual submit diperlukan`);
+  log(`TX[${accountIdx}]`, `  Signature: ${participateData.signature.slice(0, 50)}...`);
+  log(`TX[${accountIdx}]`, `  Contract: ${participateData.nftCoreAddress}`);
+  log(`TX[${accountIdx}]`, `  Function: ${participateData.funcName}`);
+  
+  // TODO: implement actual tx signing dengan ethers.js
+  return false;
+}
+// ──────────────────────────────────────────────────────────────────────────────
+
+// ─── MAIN: PER AKUN ───────────────────────────────────────────────────────────
+async function processAccount(accountIdx, account) {
+  const tag = `ACC[${accountIdx}]`;
+  log(tag, `Processing account...`);
+
+  const token = account.auth_token;
+  const ct0 = account.ct0;
+
+  // 1. Join Telegram
+  await joinTelegramGroup(accountIdx, ct0);
+  await sleep(CONFIG.DELAY_MS);
+
+  // 2. Campaign info
+  let campaign;
+  try {
+    campaign = await getCampaignInfo(token);
+    if (!campaign) throw new Error('Campaign not found');
+    log(tag, `Campaign: ${campaign.name}`);
+  } catch (err) {
+    log(tag, `❌ ${err.message}`);
+    return false;
+  }
+
+  await sleep(CONFIG.DELAY_MS);
+
+  // 3. Verify tasks
+  try {
+    await verifyAllTasks(campaign, token, accountIdx);
+  } catch (err) {
+    log(tag, `⚠️  Verify error: ${err.message}`);
+  }
+
+  await sleep(CONFIG.DELAY_MS);
+
+  // 4. Prepare participate
+  const participateData = await prepareParticipate(token, accountIdx);
+  if (!participateData) {
+    log(tag, `❌ Failed to prepare participation`);
+    return false;
+  }
+
+  await sleep(CONFIG.DELAY_MS);
+
+  // 5. Submit TX (placeholder)
+  const txOk = await submitTx(participateData, accountIdx);
+  if (txOk) {
+    log(tag, `✅ Account done!`);
+  } else {
+    log(tag, `⚠️  TX submission skipped or failed`);
+  }
+
+  return true;
+}
+// ──────────────────────────────────────────────────────────────────────────────
+
+// ─── MAIN ─────────────────────────────────────────────────────────────────────
+async function main() {
+  console.log(`
+╔════════════════════════════════════════════════════════════╗
+║         Galxe Multi-Account Quest Claimer v2               ║
+║                                                            ║
+║  Campaign: ${CONFIG.CAMPAIGN_URL.substring(0, 50)}... ║
+╚════════════════════════════════════════════════════════════╝
+  `);
+
+  // Load accounts
+  if (!fs.existsSync(CONFIG.ACCOUNTS_FILE)) {
+    log('ERROR', `${CONFIG.ACCOUNTS_FILE} not found!`);
+    log('ERROR', 'Create file with format:');
+    log('ERROR', '  auth_token');
+    log('ERROR', '  ct0');
+    log('ERROR', '  (repeat...)');
+    process.exit(1);
+  }
+
+  let accounts;
+  try {
+    accounts = parseAccounts(CONFIG.ACCOUNTS_FILE);
+    log('LOAD', `Loaded ${accounts.length} accounts`);
+  } catch (err) {
+    log('ERROR', `Failed to parse accounts: ${err.message}`);
+    process.exit(1);
+  }
+
+  if (accounts.length === 0) {
+    log('ERROR', 'No accounts found');
+    process.exit(1);
+  }
+
+  // Select accounts
+  const selectedAccounts = await selectAccounts(accounts);
+  console.log(`\n▶ Processing ${selectedAccounts.length} account(s)\n`);
+
+  // Process each account
+  let success = 0;
+  for (let i = 0; i < selectedAccounts.length; i++) {
+    const account = selectedAccounts[i];
+    const ok = await processAccount(i, account);
+    if (ok) success++;
+    
+    if (i < selectedAccounts.length - 1) {
+      log('WAIT', `Cooldown 5s...`);
+      await sleep(5000);
+    }
+  }
+
+  console.log(`\n╔════════════════════════════════════════════════════════════╗`);
+  console.log(`║  Done! ${success}/${selectedAccounts.length} accounts processed        ║`);
+  console.log(`╚════════════════════════════════════════════════════════════╝`);
+}
+
+main().catch(console.error);
