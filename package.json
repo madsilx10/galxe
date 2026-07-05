@@ -1,0 +1,32 @@
+{
+  "name": "galxe-multi-claimer",
+  "version": "1.0.0",
+  "description": "Galxe multi-account quest claimer dengan auto join Telegram",
+  "type": "module",
+  "main": "galxe_multi.js",
+  "scripts": {
+    "start": "node galxe_multi.js",
+    "dev": "node galxe_multi.js --dev",
+    "setup": "npm install && echo 'Setup done! Next: copy accounts_template.txt to accounts.txt dan isi credentials'"
+  },
+  "keywords": [
+    "galxe",
+    "quest",
+    "claimer",
+    "automation",
+    "telegram"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "ethers": "^6.11.0",
+    "node-fetch": "^3.3.2"
+  },
+  "devDependencies": {},
+  "engines": {
+    "node": ">=16.0.0"
+  },
+  "optionalDependencies": {
+    "pyrogram": "^1.4.16"
+  }
+}
