@@ -388,7 +388,7 @@ async function processAccount(accountNum, account, privateKey) {
   const ct0 = account.ct0;
 
   // 1. Join Telegram
-  await joinTelegramGroup(accountIdx, ct0);
+  await joinTelegramGroup(accountNum);
   await sleep(CONFIG.DELAY_MS);
 
   // 2. Campaign info
