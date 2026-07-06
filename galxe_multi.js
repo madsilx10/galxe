@@ -108,26 +108,28 @@ async function selectAccounts(accounts) {
     const idx = parseInt(akun);
     if (isNaN(idx) || idx < 1 || idx > accounts.length) {
       console.log(`❌ Nomor tidak valid. Gunakan 1-${accounts.length}`);
-      return [accounts[0]];
+      return { accounts: [accounts[0]], indices: [0] };
     }
     console.log(`✓ Pilihan: Akun ${idx}\n`);
-    return [accounts[idx - 1]];
+    return { accounts: [accounts[idx - 1]], indices: [idx - 1] };
   } else if (choice === '2') {
     console.log(`✓ Pilihan: Semua ${accounts.length} akun\n`);
-    return accounts;
+    return { accounts, indices: accounts.map((_, i) => i) };
   } else if (choice === '3') {
     const range = await askQuestion('Masukkan range (misal: 1-5 atau 2-4): ');
     const [start, end] = range.split('-').map(Number);
     if (isNaN(start) || isNaN(end) || start < 1 || end > accounts.length) {
       console.log(`❌ Range tidak valid. Gunakan 1-${accounts.length}`);
-      return [accounts[0]];
+      return { accounts: [accounts[0]], indices: [0] };
     }
     console.log(`✓ Pilihan: Akun ${start}-${end}\n`);
-    return accounts.slice(start - 1, end);
+    const selected = accounts.slice(start - 1, end);
+    const indices = Array.from({ length: selected.length }, (_, i) => start - 1 + i);
+    return { accounts: selected, indices };
   }
   
   console.log(`❌ Opsi tidak dikenal, pakai akun 1`);
-  return [accounts[0]];
+  return { accounts: [accounts[0]], indices: [0] };
 }
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -143,7 +145,10 @@ async function gql(query, variables = {}, token = null) {
   });
 
   const json = await res.json();
-  if (json.errors) throw new Error(`GQL: ${JSON.stringify(json.errors)}`);
+  if (json.errors) {
+    const errorMsg = json.errors[0]?.message || JSON.stringify(json.errors);
+    throw new Error(`GQL Error: ${errorMsg}`);
+  }
   return json.data;
 }
 // ──────────────────────────────────────────────────────────────────────────────
@@ -482,17 +487,18 @@ async function main() {
   }
 
   // Select accounts
-  const selectedAccounts = await selectAccounts(accounts);
+  const selection = await selectAccounts(accounts);
+  const selectedAccounts = selection.accounts;
+  const selectedIndices = selection.indices;
   console.log(`\n▶ Processing ${selectedAccounts.length} account(s)\n`);
 
   // Process each account
   let success = 0;
   for (let i = 0; i < selectedAccounts.length; i++) {
     const account = selectedAccounts[i];
-    // Find original index di accounts array
-    const originalIdx = accounts.indexOf(account);
-    const privateKey = privateKeys[originalIdx] || null;
-    const accountNum = i + 1; // Display 1-based
+    const accountIdx = selectedIndices[i];
+    const privateKey = privateKeys[accountIdx] || null;
+    const accountNum = accountIdx + 1; // Display 1-based (akun 1, 2, 3, dll)
     
     const ok = await processAccount(accountNum, account, privateKey);
     if (ok) success++;
