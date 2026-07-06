@@ -158,13 +158,13 @@ async function gql(query, variables = {}, token = null) {
  * 
  * Opsi: Comment out function ini kalau Telegram skip
  */
-async function joinTelegramGroup(accountIdx) {
-  log(`TELE[${accountIdx}]`, `⚠️  Telegram join requires manual setup`);
-  log(`TELE[${accountIdx}]`, `  Instructions:`);
-  log(`TELE[${accountIdx}]`, `  1. Open Telegram app`);
-  log(`TELE[${accountIdx}]`, `  2. Join: ${CONFIG.TELE_GROUP}`);
-  log(`TELE[${accountIdx}]`, `  3. Or use Pyrogram (see README)`);
-  log(`TELE[${accountIdx}]`, `  Skipping Telegram for now...`);
+async function joinTelegramGroup(accountNum) {
+  log(`TELE[${accountNum}]`, `⚠️  Telegram join requires manual setup`);
+  log(`TELE[${accountNum}]`, `  Instructions:`);
+  log(`TELE[${accountNum}]`, `  1. Open Telegram app`);
+  log(`TELE[${accountNum}]`, `  2. Join: ${CONFIG.TELE_GROUP}`);
+  log(`TELE[${accountNum}]`, `  3. Or use Pyrogram (see README)`);
+  log(`TELE[${accountNum}]`, `  Skipping Telegram for now...`);
   
   return true; // Skip tapi jangan error
 }
@@ -228,8 +228,8 @@ async function addTypedCredentialItems(credentialId, token) {
   }
 }
 
-async function verifyAllTasks(campaign, token, accountIdx) {
-  log(`GALXE[${accountIdx}]`, `Verifying tasks...`);
+async function verifyAllTasks(campaign, token, accountNum) {
+  log(`GALXE[${accountNum}]`, `Verifying tasks...`);
   
   const rewardConfigs = campaign?.taskConfig?.rewardConfigs || [];
   let verified = 0;
@@ -242,11 +242,11 @@ async function verifyAllTasks(campaign, token, accountIdx) {
 
       const { id: credId, name, credType, eligible } = cred;
       if (eligible) {
-        log(`GALXE[${accountIdx}]`, `  "${name}" → already eligible ✅`);
+        log(`GALXE[${accountNum}]`, `  "${name}" → already eligible ✅`);
         continue;
       }
 
-      log(`GALXE[${accountIdx}]`, `  Verifying "${name}" (${credType})...`);
+      log(`GALXE[${accountNum}]`, `  Verifying "${name}" (${credType})...`);
 
       let ok = false;
       if (['TELEGRAM', 'FORM'].includes(credType)) {
@@ -257,21 +257,21 @@ async function verifyAllTasks(campaign, token, accountIdx) {
 
       if (ok) {
         verified++;
-        log(`GALXE[${accountIdx}]`, `    ✅`);
+        log(`GALXE[${accountNum}]`, `    ✅`);
       }
 
       await sleep(CONFIG.DELAY_MS);
     }
   }
 
-  log(`GALXE[${accountIdx}]`, `Verified ${verified} tasks`);
+  log(`GALXE[${accountNum}]`, `Verified ${verified} tasks`);
   return verified > 0;
 }
 // ──────────────────────────────────────────────────────────────────────────────
 
 // ─── GALXE: CLAIM ────────────────────────────────────────────────────────────
-async function prepareParticipate(token, accountIdx) {
-  log(`GALXE[${accountIdx}]`, `Preparing participation...`);
+async function prepareParticipate(token, accountNum) {
+  log(`GALXE[${accountNum}]`, `Preparing participation...`);
   
   try {
     const data = await gql(`
@@ -288,34 +288,34 @@ async function prepareParticipate(token, accountIdx) {
 
     const result = data.prepareParticipate;
     if (!result?.signature) {
-      log(`GALXE[${accountIdx}]`, `❌ No signature returned`);
+      log(`GALXE[${accountNum}]`, `❌ No signature returned`);
       return null;
     }
 
-    log(`GALXE[${accountIdx}]`, `✅ Got signature`);
-    log(`GALXE[${accountIdx}]`, `  Contract: ${result.nftCoreAddress}`);
-    log(`GALXE[${accountIdx}]`, `  Function: ${result.funcName}`);
-    log(`GALXE[${accountIdx}]`, `  Chain: ${result.nftContractChain}`);
+    log(`GALXE[${accountNum}]`, `✅ Got signature`);
+    log(`GALXE[${accountNum}]`, `  Contract: ${result.nftCoreAddress}`);
+    log(`GALXE[${accountNum}]`, `  Function: ${result.funcName}`);
+    log(`GALXE[${accountNum}]`, `  Chain: ${result.nftContractChain}`);
 
     return result;
   } catch (err) {
-    log(`GALXE[${accountIdx}]`, `❌ ${err.message}`);
+    log(`GALXE[${accountNum}]`, `❌ ${err.message}`);
     return null;
   }
 }
 // ──────────────────────────────────────────────────────────────────────────────
 
 // ─── TX SIGN ──────────────────────────────────────────────────────────────────
-async function submitTx(participateData, privateKey, accountIdx) {
-  log(`TX[${accountIdx}]`, `Submitting transaction...`);
+async function submitTx(participateData, privateKey, accountNum) {
+  log(`TX[${accountNum}]`, `Submitting transaction...`);
 
   // Check if private key available
   if (!privateKey) {
-    log(`TX[${accountIdx}]`, `⚠️  Manual TX required (no private key)`);
-    log(`TX[${accountIdx}]`, `  Signature: ${participateData.signature.slice(0, 50)}...`);
-    log(`TX[${accountIdx}]`, `  Contract: ${participateData.nftCoreAddress}`);
-    log(`TX[${accountIdx}]`, `  Function: ${participateData.funcName}`);
-    log(`TX[${accountIdx}]`, `  Chain: ${participateData.nftContractChain}`);
+    log(`TX[${accountNum}]`, `⚠️  Manual TX required (no private key)`);
+    log(`TX[${accountNum}]`, `  Signature: ${participateData.signature.slice(0, 50)}...`);
+    log(`TX[${accountNum}]`, `  Contract: ${participateData.nftCoreAddress}`);
+    log(`TX[${accountNum}]`, `  Function: ${participateData.funcName}`);
+    log(`TX[${accountNum}]`, `  Chain: ${participateData.nftContractChain}`);
     return false;
   }
 
@@ -323,13 +323,13 @@ async function submitTx(participateData, privateKey, accountIdx) {
     const provider = new ethers.JsonRpcProvider(CONFIG.RPC_URL);
     const wallet = new ethers.Wallet(privateKey, provider);
     
-    log(`TX[${accountIdx}]`, `  Wallet: ${wallet.address}`);
-    log(`TX[${accountIdx}]`, `  Contract: ${participateData.nftCoreAddress}`);
-    log(`TX[${accountIdx}]`, `  Function: ${participateData.funcName}`);
+    log(`TX[${accountNum}]`, `  Wallet: ${wallet.address}`);
+    log(`TX[${accountNum}]`, `  Contract: ${participateData.nftCoreAddress}`);
+    log(`TX[${accountNum}]`, `  Function: ${participateData.funcName}`);
 
     // Verify network match
     const network = await provider.getNetwork();
-    log(`TX[${accountIdx}]`, `  Chain ID: ${network.chainId}`);
+    log(`TX[${accountNum}]`, `  Chain ID: ${network.chainId}`);
 
     // Basic ABI untuk Galxe claim
     const CLAIM_ABI = [
@@ -348,7 +348,7 @@ async function submitTx(participateData, privateKey, accountIdx) {
     let tx;
     const funcName = participateData.funcName || 'claim';
 
-    log(`TX[${accountIdx}]`, `  Attempting: ${funcName}...`);
+    log(`TX[${accountNum}]`, `  Attempting: ${funcName}...`);
 
     if (funcName === 'claim' || funcName === 'participate') {
       // Most common pattern
@@ -356,24 +356,24 @@ async function submitTx(participateData, privateKey, accountIdx) {
         gasLimit: 500000,
       });
     } else {
-      log(`TX[${accountIdx}]`, `❌ Unknown function: ${funcName}`);
-      log(`TX[${accountIdx}]`, `⚠️  Need manual TX submission`);
+      log(`TX[${accountNum}]`, `❌ Unknown function: ${funcName}`);
+      log(`TX[${accountNum}]`, `⚠️  Need manual TX submission`);
       return false;
     }
 
-    log(`TX[${accountIdx}]`, `✅ TX submitted: ${tx.hash}`);
-    log(`TX[${accountIdx}]`, `  Waiting for confirmation...`);
+    log(`TX[${accountNum}]`, `✅ TX submitted: ${tx.hash}`);
+    log(`TX[${accountNum}]`, `  Waiting for confirmation...`);
 
     const receipt = await tx.wait(1);
     if (receipt.status === 1) {
-      log(`TX[${accountIdx}]`, `✅ Confirmed! Block: ${receipt.blockNumber}`);
+      log(`TX[${accountNum}]`, `✅ Confirmed! Block: ${receipt.blockNumber}`);
       return true;
     } else {
-      log(`TX[${accountIdx}]`, `❌ TX failed`);
+      log(`TX[${accountNum}]`, `❌ TX failed`);
       return false;
     }
   } catch (err) {
-    log(`TX[${accountIdx}]`, `❌ Error: ${err.message}`);
+    log(`TX[${accountNum}]`, `❌ Error: ${err.message}`);
     return false;
   }
 }
